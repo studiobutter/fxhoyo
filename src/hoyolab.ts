@@ -380,20 +380,49 @@ export class HoyolabClient {
     return target;
   }
 
-  async resolveShortLink(shortId: string, queryQ?: string, langOverride?: string): Promise<ResolvedTarget> {
-    const cleanShort = shortId.trim().replace(/^\/+|\/+$/g, "");
+  async resolveShortLink(
+    shortId: string,
+    queryQ?: string,
+    langOverride?: string,
+    extraParams?: URLSearchParams | Record<string, string>
+  ): Promise<ResolvedTarget> {
     if (queryQ) {
       return this.resolveTransitQuery(queryQ, langOverride);
     }
+
+    const trimmed = shortId.trim();
+    const qIndex = trimmed.indexOf("?");
+    const rawId = qIndex >= 0 ? trimmed.slice(0, qIndex) : trimmed;
+    const inlineQuery = qIndex >= 0 ? trimmed.slice(qIndex + 1) : "";
+
+    const cleanShort = rawId.replace(/^\/+|\/+$/g, "");
     if (!cleanShort || !/^[a-zA-Z0-9_-]+$/.test(cleanShort)) {
       throw new Error(`Invalid short link ID: ${shortId}`);
     }
 
-    const cacheKey = `s:${cleanShort}:${langOverride ?? ""}`;
+    const mergedParams = new URLSearchParams(inlineQuery);
+    if (extraParams) {
+      const entries =
+        extraParams instanceof URLSearchParams
+          ? extraParams.entries()
+          : Object.entries(extraParams);
+      for (const [k, v] of entries) {
+        mergedParams.append(k, v);
+      }
+    }
+
+    const inlineQ = mergedParams.get("q");
+    if (inlineQ) {
+      return this.resolveTransitQuery(inlineQ, langOverride);
+    }
+
+    const queryString = mergedParams.toString();
+    const cacheKey = `s:${cleanShort}:${queryString}:${langOverride ?? ""}`;
     const cached = shortLinkCache.get(cacheKey);
     if (cached) return cached;
 
-    const shortUrl = `${HOYO_LINK_BASE}/${encodeURIComponent(cleanShort)}`;
+    const baseShortUrl = `${HOYO_LINK_BASE}/${encodeURIComponent(cleanShort)}`;
+    const shortUrl = queryString ? `${baseShortUrl}?${queryString}` : baseShortUrl;
     const target = await this.followUrlToTarget(shortUrl, langOverride);
     shortLinkCache.set(cacheKey, target);
     return target;

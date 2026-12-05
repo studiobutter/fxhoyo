@@ -29,6 +29,29 @@ export function shouldRedirectHumanBrowser(c: Context): boolean {
   return BROWSER_UA_PATTERN.test(ua);
 }
 
+const FXHOYO_CONTROL_PARAMS = new Set(["preview", "debug", "raw"]);
+
+function extractForwardedShortLinkParams(
+  c: Context,
+  excludedKeys: readonly string[] = []
+): URLSearchParams {
+  const excluded = new Set(excludedKeys);
+  const forwarded = new URLSearchParams();
+  let url: URL;
+  try {
+    url = new URL(c.req.url);
+  } catch {
+    return forwarded;
+  }
+
+  for (const [key, value] of url.searchParams.entries()) {
+    if (excluded.has(key)) continue;
+    if (FXHOYO_CONTROL_PARAMS.has(key) && value === "1") continue;
+    forwarded.append(key, value);
+  }
+  return forwarded;
+}
+
 function getRequestOrigin(c: Context): string | undefined {
   try {
     const url = new URL(c.req.url);
@@ -223,7 +246,12 @@ export function createApp(options: AppOptions = {}): Hono {
     try {
       const target = q
         ? await client.resolveTransitQuery(q, lang)
-        : await client.resolveShortLink(redirectId!, undefined, lang);
+        : await client.resolveShortLink(
+            redirectId!,
+            undefined,
+            lang,
+            extractForwardedShortLinkParams(c, ["q", "redirect"])
+          );
       return respondWithTarget(c, target, lang);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to resolve short link";
@@ -255,7 +283,12 @@ export function createApp(options: AppOptions = {}): Hono {
     const lang = c.req.query("lang");
 
     try {
-      const target = await client.resolveShortLink(shortId, q, lang);
+      const target = await client.resolveShortLink(
+        shortId,
+        q,
+        lang,
+        extractForwardedShortLinkParams(c, ["q"])
+      );
       return respondWithTarget(c, target, lang);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to resolve short link";

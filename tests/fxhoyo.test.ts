@@ -315,6 +315,30 @@ describe("Hono app routes and short-link resolution", () => {
         });
       }
 
+      if (url.startsWith("https://hoyo.link/LV5BhxICc")) {
+        const parsedShort = new URL(url);
+        const dest = new URL("https://act.hoyoverse.com/ys/event/ys73preview7dlgjw/index.html");
+        for (const [k, v] of parsedShort.searchParams.entries()) {
+          dest.searchParams.set(k, v);
+        }
+        dest.searchParams.set("utm_source", "share");
+        return new Response(null, {
+          status: 302,
+          headers: { location: dest.toString() },
+        });
+      }
+
+      if (url.startsWith("https://act.hoyoverse.com/ys/event/ys73preview7dlgjw/index.html")) {
+        return new Response(
+          `<html><head>
+            <meta property="og:title" content="Collect Silhouettes of the Long Night" />
+            <meta property="og:description" content="Take part in the event!" />
+            <meta property="og:image" content="https://fastcdn.hoyoverse.com/event.jpg" />
+          </head></html>`,
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+        );
+      }
+
       if (url === "https://act.hoyoverse.com/ys/event/demo/index.html") {
         return new Response(
           `<html><head>
@@ -395,6 +419,64 @@ describe("Hono app routes and short-link resolution", () => {
     const extHtml = await extRes.text();
     assert.ok(extHtml.includes("Web Event Demo"));
     assert.ok(extHtml.includes('id="discord:component-embed"'));
+  });
+
+  it("preserves query parameters on short links across embeds, redirects, /sh, and cache", async () => {
+    const { app } = createMockClient();
+    const chromeUa =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    const botRes = await app.request(
+      "/LV5BhxICc?m_code=GAEHL6RCDN&fragment_code=GAA31ESY2P",
+      { headers: { "user-agent": "Discordbot/2.0" } }
+    );
+    assert.equal(botRes.status, 200);
+    const botHtml = await botRes.text();
+    assert.ok(botHtml.includes("m_code=GAEHL6RCDN"));
+    assert.ok(botHtml.includes("fragment_code=GAA31ESY2P"));
+    assert.ok(botHtml.includes("utm_source=share"));
+
+    // Human browser redirect preserves query params and strips preview=1 when preview is omitted
+    const humanRes = await app.request(
+      "/LV5BhxICc?m_code=GAEHL6RCDN&fragment_code=GAA31ESY2P",
+      { headers: { "user-agent": chromeUa } }
+    );
+    assert.equal(humanRes.status, 302);
+    const location = humanRes.headers.get("location") ?? "";
+    const locUrl = new URL(location);
+    assert.equal(locUrl.searchParams.get("m_code"), "GAEHL6RCDN");
+    assert.equal(locUrl.searchParams.get("fragment_code"), "GAA31ESY2P");
+    assert.equal(locUrl.searchParams.get("utm_source"), "share");
+
+    // preview=1 stays local to fxhoyo and is not forwarded to hoyo.link
+    const previewRes = await app.request(
+      "/LV5BhxICc?m_code=GAEHL6RCDN&fragment_code=GAA31ESY2P&preview=1",
+      { headers: { "user-agent": chromeUa } }
+    );
+    assert.equal(previewRes.status, 200);
+    const previewHtml = await previewRes.text();
+    assert.ok(previewHtml.includes("m_code=GAEHL6RCDN"));
+    assert.equal(previewHtml.includes("preview=1"), false);
+
+    // Different query parameters do not collide in shortLinkCache
+    const secondCodeRes = await app.request(
+      "/LV5BhxICc?m_code=DIFFERENT_CODE&fragment_code=OTHER_FRAG",
+      { headers: { "user-agent": chromeUa } }
+    );
+    assert.equal(secondCodeRes.status, 302);
+    const secondLoc = new URL(secondCodeRes.headers.get("location") ?? "");
+    assert.equal(secondLoc.searchParams.get("m_code"), "DIFFERENT_CODE");
+    assert.equal(secondLoc.searchParams.get("fragment_code"), "OTHER_FRAG");
+
+    // /sh?redirect=... also preserves extra query parameters
+    const shRes = await app.request(
+      "/sh?redirect=LV5BhxICc&m_code=SH_CODE&fragment_code=SH_FRAG",
+      { headers: { "user-agent": chromeUa } }
+    );
+    assert.equal(shRes.status, 302);
+    const shLoc = new URL(shRes.headers.get("location") ?? "");
+    assert.equal(shLoc.searchParams.get("m_code"), "SH_CODE");
+    assert.equal(shLoc.searchParams.get("fragment_code"), "SH_FRAG");
   });
 
   it("redirects interactive human browsers unless ?preview=1 is set", async () => {
